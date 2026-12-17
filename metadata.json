@@ -1,0 +1,8 @@
+{
+  "name": "PDFPro",
+  "description": "Free client-side PDF editor, signer, creator, converter, organizer, and protector with no subscription required.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
