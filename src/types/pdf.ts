@@ -8,14 +8,17 @@ export type EditorTool =
   | 'highlight'
   | 'redact'
   | 'stamp'
-  | 'image';
+  | 'image'
+  | 'shape';
 
 export type PdfFontChoice = 'Helvetica' | 'TimesRoman' | 'Courier';
+
+export type StampVariant = 'outline' | 'double' | 'solid' | 'dashed';
 
 export interface BaseAnnotation {
   id: string;
   pageId: string;
-  /** Normalized coordinates 0..1 relative to unrotated/current page display box */
+  /** Normalized coordinates 0..1 relative to current page display box */
   x: number;
   y: number;
   width: number;
@@ -52,7 +55,19 @@ export interface BoxAnnotation extends BaseAnnotation {
 export interface StampAnnotation extends BaseAnnotation {
   type: 'stamp';
   text: string;
+  subText?: string;
   color: string;
+  variant: StampVariant;
+  rotation: number; // degrees, e.g. -12 to 12
+}
+
+export type ShapeKind = 'rect' | 'circle' | 'check';
+
+export interface ShapeAnnotation extends BaseAnnotation {
+  type: 'shape';
+  shape: ShapeKind;
+  color: string;
+  strokeWidth: number;
 }
 
 export interface DrawPoint {
@@ -75,11 +90,12 @@ export type PdfAnnotation =
   | ImageAnnotation
   | BoxAnnotation
   | StampAnnotation
+  | ShapeAnnotation
   | DrawAnnotation;
 
 export interface EditorPage {
   id: string;
-  /** 0-based index in the source PDF document */
+  /** 0-based index in the source PDF document (-1 indicates an appended blank page) */
   sourcePageIndex: number;
   /** Additional rotation in degrees (0, 90, 180, 270) */
   rotation: number;
@@ -105,5 +121,32 @@ export interface SavedSignature {
   createdAt: number;
 }
 
-export type PaperSize = 'A4' | 'Letter' | 'Legal';
+export interface SavedStamp {
+  id: string;
+  text: string;
+  subText?: string;
+  color: string;
+  variant: StampVariant;
+  rotation: number;
+  createdAt: number;
+}
+
+export type PaperSize = 'A4' | 'Letter' | 'Legal' | 'Tabloid' | 'A5';
 export type PageOrientation = 'portrait' | 'landscape';
+
+export interface RichTextRun {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  fontSize: number; // pt
+  color: string;
+  highlight: string | null;
+}
+
+export interface RichDocumentBlock {
+  align: 'left' | 'center' | 'right';
+  listType: 'none' | 'bullet' | 'number';
+  listIndex: number;
+  runs: RichTextRun[];
+}

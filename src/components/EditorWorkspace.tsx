@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
+  Circle,
   Copy,
   Download,
   Eraser,
@@ -13,8 +15,10 @@ import {
   MousePointer2,
   Pen,
   PenTool,
+  Plus,
   Redo2,
   RotateCw,
+  Square,
   Stamp,
   Trash2,
   Type,
@@ -31,6 +35,9 @@ import type {
   PdfAnnotation,
   PdfFontChoice,
   SavedSignature,
+  SavedStamp,
+  ShapeKind,
+  StampVariant,
   WorkspaceMode,
 } from '../types/pdf';
 import {
@@ -44,6 +51,7 @@ import {
 } from '../utils/pdfEngine';
 import { PdfPageSurface } from './PdfPageSurface';
 import { SignatureModal } from './SignatureModal';
+import { STAMP_TEMPLATES, StampModal, StampPreviewBadge, type StampSpec } from './StampModal';
 
 interface EditorWorkspaceProps {
   activeDoc: LoadedPdfDocument | null;
@@ -92,11 +100,17 @@ const PageThumbnail: React.FC<ThumbnailProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const targetScale = 148 / Math.max(page.widthPt, page.heightPt);
-    renderPageToCanvas(pdfJsDoc, page.sourcePageIndex, canvas, targetScale, page.rotation).catch(
-      (err) => {
-        if (!cancelled) console.error('Thumbnail error:', err);
-      },
-    );
+    renderPageToCanvas(
+      pdfJsDoc,
+      page.sourcePageIndex,
+      canvas,
+      targetScale,
+      page.rotation,
+      page.widthPt,
+      page.heightPt,
+    ).catch((err) => {
+      if (!cancelled) console.error('Thumbnail error:', err);
+    });
     return () => {
       cancelled = true;
     };
@@ -175,7 +189,7 @@ const PageThumbnail: React.FC<ThumbnailProps> = ({
 };
 
 const QUICK_COLORS = ['#0F172A', '#DC2626', '#1D4ED8', '#15803D', '#B45309'];
-const STAMP_PRESETS = ['APPROVED', 'CONFIDENTIAL', 'DRAFT', 'REVIEWED', 'VOID'];
+const SAVED_STAMPS_KEY = 'pdfpro_saved_stamps_v1';
 
 export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   activeDoc,
@@ -206,10 +220,20 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [activeStrokeWidth, setActiveStrokeWidth] = useState(2.5);
   const [activeFontSize, setActiveFontSize] = useState(14);
   const [activeFontFamily, setActiveFontFamily] = useState<PdfFontChoice>('Helvetica');
-  const [activeStampText, setActiveStampText] = useState('APPROVED');
+  const [activeStampSpec, setActiveStampSpec] = useState<StampSpec>(STAMP_TEMPLATES[0]);
+  const [activeShapeKind, setActiveShapeKind] = useState<ShapeKind>('rect');
+  const [savedStamps, setSavedStamps] = useState<SavedStamp[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_STAMPS_KEY);
+      return raw ? (JSON.parse(raw) as SavedStamp[]) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Modals / Upload triggers
   const [sigModalOpen, setSigModalOpen] = useState(false);
+  const [stampModalOpen, setStampModalOpen] = useState(false);
   const [pendingPlacement, setPendingPlacement] = useState<{
     pageId: string;
     x: number;
@@ -223,6 +247,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pendingImagePosRef = useRef<{ pageId: string; x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_STAMPS_KEY, JSON.stringify(savedStamps));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedStamps]);
 
   // Load PDF into pdf.js whenever activeDoc changes
   useEffect(() => {
@@ -673,6 +705,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               { id: 'text', label: 'Add Text', icon: Type },
               { id: 'signature', label: 'Sign', icon: PenTool },
               { id: 'draw', label: 'Draw', icon: Pen },
+              { id: 'shape', label: 'Shape', icon: Square },
               { id: 'highlight', label: 'Highlight', icon: Highlighter },
               { id: 'redact', label: 'Redact', icon: Eraser },
               { id: 'stamp', label: 'Stamp', icon: Stamp },
@@ -689,6 +722,9 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                   if (t.id === 'signature') {
                     setPendingPlacement(null);
                     setSigModalOpen(true);
+                  } else if (t.id === 'stamp') {
+                    setActiveTool('stamp');
+                    setStampModalOpen(true);
                   } else if (t.id === 'image') {
                     pendingImagePosRef.current = {
                       pageId: activePageId || pages[0]?.id || '',
@@ -842,6 +878,37 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               />
             ))}
           </div>
+
+          <div className="p-2.5 border-t border-slate-200 bg-white">
+            <button
+              type="button"
+              onClick={() => {
+                const refPage = pages[activePageIndex] || pages[pages.length - 1];
+                const newPage: EditorPage = {
+                  id: `page-blank-${crypto.randomUUID().slice(0, 8)}`,
+                  sourcePageIndex: -1,
+                  rotation: 0,
+                  widthPt: refPage ? refPage.widthPt : 612,
+                  heightPt: refPage ? refPage.heightPt : 792,
+                };
+                setPages((prev) => {
+                  const copy = [...prev];
+                  copy.splice(activePageIndex + 1, 0, newPage);
+                  return copy;
+                });
+                setActivePageId(newPage.id);
+                setTimeout(() => {
+                  document
+                    .getElementById(`editor-page-${newPage.id}`)
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 60);
+              }}
+              className="w-full flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Blank Page</span>
+            </button>
+          </div>
         </aside>
 
         {/* Center Document Scroll Canvas */}
@@ -861,7 +928,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 activeStrokeWidth={activeStrokeWidth}
                 activeFontSize={activeFontSize}
                 activeFontFamily={activeFontFamily}
-                activeStampText={activeStampText}
+                activeStampSpec={activeStampSpec}
+                activeShapeKind={activeShapeKind}
                 onSelectAnnotation={setSelectedAnnId}
                 onAddAnnotation={handleAddAnnotation}
                 onUpdateAnnotation={handleUpdateAnnotation}
@@ -1016,9 +1084,124 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                             text: e.target.value.toUpperCase(),
                           })
                         }
-                        className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-md"
+                        className="w-full px-2.5 py-1.5 text-xs font-semibold uppercase border border-slate-300 rounded-md"
                       />
                     </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Sub-line / Date
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedAnnotation.subText || ''}
+                        onChange={(e) =>
+                          handleUpdateAnnotation(selectedAnnotation.id, {
+                            subText: e.target.value.toUpperCase() || undefined,
+                          })
+                        }
+                        placeholder="Optional date or note"
+                        className="w-full px-2.5 py-1.5 text-xs uppercase border border-slate-300 rounded-md"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Frame Style
+                      </label>
+                      <select
+                        value={selectedAnnotation.variant}
+                        onChange={(e) =>
+                          handleUpdateAnnotation(selectedAnnotation.id, {
+                            variant: e.target.value as StampVariant,
+                          })
+                        }
+                        className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                      >
+                        <option value="outline">Outline</option>
+                        <option value="double">Double Frame</option>
+                        <option value="solid">Solid Fill</option>
+                        <option value="dashed">Dashed</option>
+                      </select>
+                    </div>
+
+                    <label className="block text-xs text-slate-600">
+                      Tilt Angle ({selectedAnnotation.rotation}°)
+                      <input
+                        type="range"
+                        min={-15}
+                        max={15}
+                        step={1}
+                        value={selectedAnnotation.rotation}
+                        onChange={(e) =>
+                          handleUpdateAnnotation(selectedAnnotation.id, {
+                            rotation: Number(e.target.value),
+                          })
+                        }
+                        className="w-full mt-1 accent-red-600"
+                      />
+                    </label>
+
+                    <div className="flex items-center gap-2">
+                      {QUICK_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => handleUpdateAnnotation(selectedAnnotation.id, { color: c })}
+                          className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                            selectedAnnotation.color === c
+                              ? 'border-slate-900 scale-110'
+                              : 'border-slate-200'
+                          }`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {selectedAnnotation.type === 'shape' && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'rect', label: 'Box' },
+                          { id: 'circle', label: 'Circle' },
+                          { id: 'check', label: 'Check' },
+                        ] as const
+                      ).map((sh) => (
+                        <button
+                          key={sh.id}
+                          type="button"
+                          onClick={() =>
+                            handleUpdateAnnotation(selectedAnnotation.id, { shape: sh.id })
+                          }
+                          className={`py-1.5 text-xs font-semibold rounded border cursor-pointer ${
+                            selectedAnnotation.shape === sh.id
+                              ? 'border-red-600 bg-red-50 text-red-700'
+                              : 'border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {sh.label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="block text-xs text-slate-600">
+                      Stroke ({selectedAnnotation.strokeWidth} pt)
+                      <input
+                        type="range"
+                        min={1}
+                        max={8}
+                        step={0.5}
+                        value={selectedAnnotation.strokeWidth}
+                        onChange={(e) =>
+                          handleUpdateAnnotation(selectedAnnotation.id, {
+                            strokeWidth: Number(e.target.value),
+                          })
+                        }
+                        className="w-full mt-1 accent-red-600"
+                      />
+                    </label>
                     <div className="flex items-center gap-2">
                       {QUICK_COLORS.map((c) => (
                         <button
@@ -1048,28 +1231,86 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             ) : (
               <div className="space-y-5">
                 {/* Active tool configuration */}
-                {(activeTool === 'text' || activeTool === 'draw' || activeTool === 'stamp') && (
+                {(activeTool === 'text' ||
+                  activeTool === 'draw' ||
+                  activeTool === 'stamp' ||
+                  activeTool === 'shape') && (
                   <div className="space-y-3 pb-4 border-b border-slate-100">
-                    <div className="text-xs font-semibold text-slate-800">
+                    <div className="text-xs font-semibold text-slate-800 capitalize">
                       Tool Settings ({activeTool})
                     </div>
 
                     {activeTool === 'stamp' && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {STAMP_PRESETS.map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setActiveStampText(preset)}
-                            className={`px-2.5 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
-                              activeStampText === preset
-                                ? 'border-red-600 bg-red-50 text-red-700'
-                                : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            {preset}
-                          </button>
-                        ))}
+                      <div className="space-y-2.5">
+                        <div className="p-3 border border-slate-200 rounded-lg bg-slate-50 flex items-center justify-center">
+                          <StampPreviewBadge stamp={activeStampSpec} compact />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStampModalOpen(true)}
+                          className="w-full px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                        >
+                          Templates &amp; Custom Stamp…
+                        </button>
+                        <div className="flex flex-wrap gap-1.5">
+                          {STAMP_TEMPLATES.slice(0, 6).map((preset) => (
+                            <button
+                              key={preset.text}
+                              type="button"
+                              onClick={() => setActiveStampSpec(preset)}
+                              className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
+                                activeStampSpec.text === preset.text
+                                  ? 'border-red-600 bg-red-50 text-red-700'
+                                  : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {preset.text}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {activeTool === 'shape' && (
+                      <div className="space-y-2.5">
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'rect', label: 'Box', icon: Square },
+                              { id: 'circle', label: 'Circle', icon: Circle },
+                              { id: 'check', label: 'Check', icon: Check },
+                            ] as const
+                          ).map((sh) => {
+                            const Icon = sh.icon;
+                            return (
+                              <button
+                                key={sh.id}
+                                type="button"
+                                onClick={() => setActiveShapeKind(sh.id)}
+                                className={`flex flex-col items-center gap-1 py-2 text-[11px] font-semibold rounded-md border cursor-pointer ${
+                                  activeShapeKind === sh.id
+                                    ? 'border-red-600 bg-red-50 text-red-700'
+                                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Icon className="w-3.5 h-3.5" />
+                                <span>{sh.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <label className="block text-xs text-slate-600">
+                          Stroke thickness ({activeStrokeWidth} pt)
+                          <input
+                            type="range"
+                            min={1}
+                            max={8}
+                            step={0.5}
+                            value={activeStrokeWidth}
+                            onChange={(e) => setActiveStrokeWidth(Number(e.target.value))}
+                            className="w-full mt-1 accent-red-600"
+                          />
+                        </label>
                       </div>
                     )}
 
@@ -1110,19 +1351,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                       </label>
                     )}
 
-                    <div className="flex items-center gap-2">
-                      {QUICK_COLORS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setActiveColor(c)}
-                          className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
-                            activeColor === c ? 'border-slate-900 scale-110' : 'border-slate-200'
-                          }`}
-                          style={{ backgroundColor: c }}
-                        />
-                      ))}
-                    </div>
+                    {activeTool !== 'stamp' && (
+                      <div className="flex items-center gap-2">
+                        {QUICK_COLORS.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => setActiveColor(c)}
+                            className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                              activeColor === c ? 'border-slate-900 scale-110' : 'border-slate-200'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1215,6 +1458,20 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         savedSignatures={savedSignatures}
         onSaveSignature={onSaveSignature}
         onDeleteSavedSignature={onDeleteSavedSignature}
+      />
+
+      <StampModal
+        isOpen={stampModalOpen}
+        onClose={() => setStampModalOpen(false)}
+        onSelectStamp={(stamp) => {
+          setActiveStampSpec(stamp);
+          setActiveTool('stamp');
+        }}
+        savedStamps={savedStamps}
+        onSaveStamp={(st) => setSavedStamps((prev) => [st, ...prev].slice(0, 16))}
+        onDeleteSavedStamp={(id) =>
+          setSavedStamps((prev) => prev.filter((item) => item.id !== id))
+        }
       />
     </div>
   );

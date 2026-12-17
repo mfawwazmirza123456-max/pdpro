@@ -6,8 +6,10 @@ import type {
   EditorTool,
   PdfAnnotation,
   PdfFontChoice,
+  ShapeKind,
 } from '../types/pdf';
 import { renderPageToCanvas } from '../utils/pdfEngine';
+import type { StampSpec } from './StampModal';
 
 interface PdfPageSurfaceProps {
   pdfJsDoc: pdfjsLib.PDFDocumentProxy;
@@ -21,7 +23,8 @@ interface PdfPageSurfaceProps {
   activeStrokeWidth: number;
   activeFontSize: number;
   activeFontFamily: PdfFontChoice;
-  activeStampText: string;
+  activeStampSpec: StampSpec;
+  activeShapeKind: ShapeKind;
   onSelectAnnotation: (id: string | null) => void;
   onAddAnnotation: (ann: PdfAnnotation) => void;
   onUpdateAnnotation: (id: string, patch: Partial<PdfAnnotation>) => void;
@@ -42,7 +45,8 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
   activeStrokeWidth,
   activeFontSize,
   activeFontFamily,
-  activeStampText,
+  activeStampSpec,
+  activeShapeKind,
   onSelectAnnotation,
   onAddAnnotation,
   onUpdateAnnotation,
@@ -87,16 +91,22 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    renderPageToCanvas(pdfJsDoc, page.sourcePageIndex, canvas, zoom, page.rotation).catch(
-      (err) => {
-        if (!cancelled) console.error('Render page failed:', err);
-      },
-    );
+    renderPageToCanvas(
+      pdfJsDoc,
+      page.sourcePageIndex,
+      canvas,
+      zoom,
+      page.rotation,
+      page.widthPt,
+      page.heightPt,
+    ).catch((err) => {
+      if (!cancelled) console.error('Render page failed:', err);
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [pdfJsDoc, page.sourcePageIndex, page.rotation, zoom]);
+  }, [pdfJsDoc, page.sourcePageIndex, page.rotation, page.widthPt, page.heightPt, zoom]);
 
   // Track visible page in scroll container
   useEffect(() => {
@@ -172,8 +182,8 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
 
     if (activeTool === 'stamp') {
       const id = `ann-${crypto.randomUUID().slice(0, 8)}`;
-      const stampW = 0.24;
-      const stampH = 0.055;
+      const stampW = 0.27;
+      const stampH = activeStampSpec.subText ? 0.08 : 0.06;
       onAddAnnotation({
         id,
         pageId: page.id,
@@ -182,8 +192,11 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
         y: Math.max(0.02, Math.min(1 - stampH, pos.y - stampH / 2)),
         width: stampW,
         height: stampH,
-        text: activeStampText,
-        color: activeColor === '#0F172A' ? '#DC2626' : activeColor,
+        text: activeStampSpec.text,
+        subText: activeStampSpec.subText,
+        color: activeStampSpec.color,
+        variant: activeStampSpec.variant,
+        rotation: activeStampSpec.rotation,
       });
       onSelectAnnotation(id);
       return;
@@ -195,7 +208,7 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
       return;
     }
 
-    if (activeTool === 'highlight' || activeTool === 'redact') {
+    if (activeTool === 'highlight' || activeTool === 'redact' || activeTool === 'shape') {
       e.currentTarget.setPointerCapture(e.pointerId);
       setDraftBox({
         startX: pos.x,
@@ -258,7 +271,29 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
       const y = Math.min(draftBox.startY, draftBox.curY);
       const w = Math.abs(draftBox.curX - draftBox.startX);
       const h = Math.abs(draftBox.curY - draftBox.startY);
-      if (w > 0.012 && h > 0.008) {
+      if (activeTool === 'shape') {
+        const isTiny = w < 0.015 && h < 0.015;
+        const defaultW = activeShapeKind === 'check' ? 0.05 : 0.16;
+        const defaultH = activeShapeKind === 'check' ? 0.042 : 0.1;
+        const finalW = isTiny ? defaultW : Math.max(0.03, w);
+        const finalH = isTiny ? defaultH : Math.max(0.025, h);
+        const finalX = isTiny ? Math.max(0.02, Math.min(1 - finalW, x - finalW / 2)) : x;
+        const finalY = isTiny ? Math.max(0.02, Math.min(1 - finalH, y - finalH / 2)) : y;
+        const id = `ann-${crypto.randomUUID().slice(0, 8)}`;
+        onAddAnnotation({
+          id,
+          pageId: page.id,
+          type: 'shape',
+          shape: activeShapeKind,
+          x: finalX,
+          y: finalY,
+          width: finalW,
+          height: finalH,
+          color: activeColor,
+          strokeWidth: activeStrokeWidth,
+        });
+        onSelectAnnotation(id);
+      } else if (w > 0.012 && h > 0.008) {
         const isRedact = activeTool === 'redact';
         onAddAnnotation({
           id: `ann-${crypto.randomUUID().slice(0, 8)}`,
@@ -467,16 +502,93 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
 
                 {ann.type === 'stamp' && (
                   <div
-                    className="w-full h-full flex items-center justify-center font-bold tracking-wider uppercase border-2 rounded-xs pointer-events-none"
+                    className="w-full h-full flex flex-col items-center justify-center font-bold tracking-wider uppercase rounded-xs pointer-events-none px-1.5 text-center"
                     style={{
-                      color: ann.color,
+                      transform: `rotate(${ann.rotation || 0}deg)`,
+                      color: ann.variant === 'solid' ? '#FFFFFF' : ann.color,
                       borderColor: ann.color,
-                      backgroundColor: `${ann.color}14`,
-                      fontSize: `${Math.max(10, ann.height * displayH * 0.45)}px`,
+                      borderStyle: ann.variant === 'dashed' ? 'dashed' : 'solid',
+                      borderWidth: ann.variant === 'double' ? '2.5px' : '2px',
+                      boxShadow:
+                        ann.variant === 'double'
+                          ? `inset 0 0 0 2px #ffffff, inset 0 0 0 3.2px ${ann.color}`
+                          : 'none',
+                      backgroundColor: ann.variant === 'solid' ? ann.color : `${ann.color}12`,
                     }}
                   >
-                    {ann.text}
+                    <span
+                      style={{
+                        fontSize: `${Math.max(
+                          8,
+                          Math.min(
+                            18 * zoom,
+                            ann.height * displayH * (ann.subText ? 0.34 : 0.44),
+                          ),
+                        )}px`,
+                        lineHeight: 1.1,
+                      }}
+                    >
+                      {ann.text}
+                    </span>
+                    {ann.subText && (
+                      <span
+                        className="font-semibold tracking-widest mt-0.5 truncate max-w-full"
+                        style={{
+                          fontSize: `${Math.max(
+                            6.5,
+                            Math.min(10.5 * zoom, ann.height * displayH * 0.2),
+                          )}px`,
+                          opacity: ann.variant === 'solid' ? 0.92 : 0.85,
+                        }}
+                      >
+                        {ann.subText}
+                      </span>
+                    )}
                   </div>
+                )}
+
+                {ann.type === 'shape' && (
+                  <svg
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    className="w-full h-full pointer-events-none overflow-visible"
+                  >
+                    {ann.shape === 'rect' && (
+                      <rect
+                        x="2"
+                        y="2"
+                        width="96"
+                        height="96"
+                        fill="none"
+                        stroke={ann.color}
+                        strokeWidth={Math.max(2, ann.strokeWidth * 1.4)}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    {ann.shape === 'circle' && (
+                      <ellipse
+                        cx="50"
+                        cy="50"
+                        rx="48"
+                        ry="48"
+                        fill="none"
+                        stroke={ann.color}
+                        strokeWidth={Math.max(2, ann.strokeWidth * 1.4)}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                    {ann.shape === 'check' && (
+                      <polyline
+                        points="15,52 42,80 85,18"
+                        fill="none"
+                        stroke={ann.color}
+                        strokeWidth={Math.max(3, ann.strokeWidth * 1.6)}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    )}
+                  </svg>
                 )}
 
                 {isSelected && (
@@ -490,7 +602,7 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
             );
           })}
 
-        {/* Draft Highlight / Redact Rectangle */}
+        {/* Draft Highlight / Redact / Shape Rectangle */}
         {draftBox && (
           <div
             style={{
@@ -498,8 +610,14 @@ export const PdfPageSurface: React.FC<PdfPageSurfaceProps> = ({
               top: `${Math.min(draftBox.startY, draftBox.curY) * 100}%`,
               width: `${Math.abs(draftBox.curX - draftBox.startX) * 100}%`,
               height: `${Math.abs(draftBox.curY - draftBox.startY) * 100}%`,
-              backgroundColor: activeTool === 'redact' ? '#0F172A' : '#FACC15',
-              opacity: activeTool === 'redact' ? 0.85 : 0.4,
+              backgroundColor:
+                activeTool === 'shape'
+                  ? 'transparent'
+                  : activeTool === 'redact'
+                    ? '#0F172A'
+                    : '#FACC15',
+              opacity: activeTool === 'redact' ? 0.85 : activeTool === 'shape' ? 1 : 0.4,
+              border: activeTool === 'shape' ? `2px dashed ${activeColor}` : undefined,
             }}
             className="absolute pointer-events-none"
           />
