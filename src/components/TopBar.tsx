@@ -1,5 +1,6 @@
 import React from 'react';
 import type { WorkspaceMode } from '../types/pdf';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   activeMode: WorkspaceMode;
@@ -69,8 +70,9 @@ export const TopBar: React.FC<TopBarProps> = ({
         })}
       </nav>
 
-      {/* Zone 3: Single primary action button */}
-      <div className="shrink-0">
+      {/* Zone 3: App install & primary action button */}
+      <div className="flex items-center gap-2 shrink-0">
+        <PWAInstallButton />
         {showExportAction ? (
           <button
             type="button"

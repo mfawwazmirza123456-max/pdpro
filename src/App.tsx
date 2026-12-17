@@ -8,6 +8,7 @@ import { CreateWorkspace } from './components/CreateWorkspace';
 import { ConvertWorkspace } from './components/ConvertWorkspace';
 import { OrganizeWorkspace } from './components/OrganizeWorkspace';
 import { ProtectWorkspace } from './components/ProtectWorkspace';
+import { OfflineIndicator } from './components/PWAInstallButton';
 
 const SAVED_SIGS_KEY = 'pdfpro_saved_signatures_v1';
 
@@ -295,6 +296,8 @@ export default function App() {
             </form>
           </div>
         )}
+
+        <OfflineIndicator />
       </div>
     </AppErrorBoundary>
   );
